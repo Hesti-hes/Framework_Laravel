@@ -1,0 +1,170 @@
+7.5. Form Tambah dan Validasi
+Modul 7: Dasar Laravel — Studi Kasus SiBuku. Tahap 5 dari 8. Target Laravel 12, PHP 8.2+, dan MySQL. Lanjutkan folder sibuku dari tahap 4; jangan membuat proyek baru.
+
+Pada tahap ini, alur pembelajaran disusun per topik: setiap konsep langsung diikuti praktik dan penjelasan detail pada berkas proyek terkait. Contoh pengenalan bersifat terpisah dan bukan perintah menambahkan route atau class ganda ke proyek.
+
+1. Request, CSRF, Input Lama (old()), dan Pembuatan Form
+Penjelasan Konsep
+Request dan Form: Objek Request menampung data input HTTP yang masuk ke aplikasi. Form HTML dengan metode POST mengirim data yang akan disimpan ke server, dan setiap kolom input harus memiliki atribut name yang selaras dengan nama field yang dibaca oleh request dan aturan validasi. Menggunakan objek Request / FormRequest di Laravel menghindarkan kita dari membaca input mentah langsung dari $_POST, sedangkan pemakaian route name pada atribut action form membuat alamat tujuan tetap konsisten meski pola URL diubah.
+CSRF dan Input Lama (old()): Direktif @csrf menghasilkan hidden token yang dicocokkan dengan session pada form web untuk membantu mencegah request tidak sah dari sumber luar tanpa token yang valid. Fungsi old() mengambil kembali nilai input sebelumnya dari session ketika proses validasi gagal, sehingga pengguna tidak perlu mengetik ulang seluruh kolom dari awal. Perlu dipahami bahwa CSRF bukan pengganti login atau otorisasi.
+Contoh ilustrasi konsep (bukan form lengkap proyek):
+
+<form method="POST" action="{{ route('buku.store') }}">
+    @csrf
+    <input name="judul" value="{{ old('judul') }}">
+</form>
+Praktik Langsung: Menyusun Partial Form dan Halaman Tambah Buku
+Layout dan daftar dari tahap 4 tetap digunakan. Buat dua berkas tampilan berikut untuk menyusun form tambah buku:
+
+Berkas: resources/views/buku/_form.blade.php
+Buat atau ganti seluruh isi berkas berikut. Berkas sebelumnya yang tidak disebutkan tetap digunakan.
+
+@csrf
+<label for="kode">Kode (huruf, angka, tanda hubung)</label>
+<input class="field" id="kode" name="kode" maxlength="20" required value="{{ old('kode', $buku->kode) }}">
+<label for="judul">Judul</label>
+<input class="field" id="judul" name="judul" maxlength="150" required value="{{ old('judul', $buku->judul) }}">
+<label for="penulis">Penulis</label>
+<input class="field" id="penulis" name="penulis" maxlength="100" required value="{{ old('penulis', $buku->penulis) }}">
+<label for="kategori">Kategori</label>
+<select class="field" id="kategori" name="kategori" required>
+    <option value="">Pilih kategori</option>
+    @foreach (\App\Models\Buku::KATEGORI as $pilihan)
+        <option value="{{ $pilihan }}" @selected(old('kategori', $buku->kategori) === $pilihan)>{{ $pilihan }}</option>
+    @endforeach
+</select>
+<label for="tahun">Tahun terbit (1900 sampai {{ date('Y') + 1 }})</label>
+<input class="field" id="tahun" name="tahun" type="number" min="1900" max="{{ date('Y') + 1 }}" required value="{{ old('tahun', $buku->tahun) }}">
+<label for="stok">Stok (0–99999)</label>
+<input class="field" id="stok" name="stok" type="number" min="0" max="99999" required value="{{ old('stok', $buku->stok ?? 0) }}">
+<p><button>Simpan</button> <a href="{{ route('buku.index') }}">Batal</a></p>
+Berkas: resources/views/buku/create.blade.php
+Buat atau ganti seluruh isi berkas berikut. Berkas sebelumnya yang tidak disebutkan tetap digunakan.
+
+@extends('layouts.app')
+@section('title', 'Tambah Buku')
+@section('content')
+<section class="card"><h2>Tambah Buku</h2>
+<form method="POST" action="{{ route('buku.store') }}">
+    @include('buku._form')
+</form></section>
+@endsection
+Penjelasan Detail Praktik Form
+@csrf di awal _form.blade.php: Menyisipkan token keamanan form yang divalidasi otomatis oleh middleware web Laravel saat form dikirim dengan metode POST.
+Atribut name dan value="{{ old('...', $buku->...) }}": Setiap input memiliki name (kode, judul, penulis, kategori, tahun, stok). Ekspresi old('field', $buku->field) memprioritaskan input lama dari session bila validasi gagal, dan jika tidak ada input lama maka mengambil nilai dari objek $buku (yang pada create() berupa instans new Buku() kosong, sehingga memudahkan pemakaian ulang _form.blade.php pada halaman edit di tahap berikutnya).
+Pilihan kategori dinamis dengan @selected: Looping \App\Models\Buku::KATEGORI menampilkan daftar kategori yang konsisten dengan model, sementara @selected(...) memastikan opsi yang dipilih sebelumnya tetap terpilih saat validasi gagal.
+Batasan HTML pada input (required, maxlength, min, max, type="number"): Membantu pengalaman pengguna di sisi browser, tetapi bukan pengganti validasi di sisi server karena pengguna dapat mengubah atau melewati atribut HTML melalui alat pengembang browser.
+create.blade.php dan @include('buku._form'): Membungkus form POST ke rute buku.store dan menyertakan partial _form agar struktur tampilan rapi dan dapat dipakai kembali.
+2. Form Request dan Aturan Validasi
+Penjelasan Konsep
+Form Request: Form Request memisahkan aturan validasi dari controller ke kelas khusus. Method rules() mendefinisikan aturan validasi tiap field, sedangkan authorize() menentukan apakah request diperbolehkan diproses.
+Kegunaan Validasi & Integritas: Validasi menolak data bermasalah seperti stok negatif, tahun di luar rentang, kategori di luar daftar, judul kosong, atau format/duplikasi kode yang tidak sesuai. Di sisi aplikasi, Rule::unique memeriksa keunikan data, sedangkan unique index pada migration menjaga integritas di tingkat database.
+Praktik Langsung: Membuat SimpanBukuRequest
+Jalankan perintah Artisan berikut untuk membuat Form Request:
+
+php artisan make:request SimpanBukuRequest
+Berkas: app/Http/Requests/SimpanBukuRequest.php
+Buat atau ganti seluruh isi berkas berikut. Berkas sebelumnya yang tidak disebutkan tetap digunakan.
+
+<?php
+namespace App\Http\Requests;
+use App\Models\Buku;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+class SimpanBukuRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        // Praktikum lokal belum memakai login; bukan otorisasi produksi.
+        return true;
+    }
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('kode'))) {
+            $this->merge(['kode' => strtoupper(trim($this->input('kode')))]);
+        }
+    }
+    public function rules(): array
+    {
+        return [
+            'kode' => ['required', 'string', 'max:20', 'regex:/^[A-Z0-9-]+$/',
+                Rule::unique('buku', 'kode')->ignore($this->route('buku'))],
+            'judul' => ['required', 'string', 'max:150'],
+            'penulis' => ['required', 'string', 'max:100'],
+            'kategori' => ['required', Rule::in(Buku::KATEGORI)],
+            'tahun' => ['required', 'integer', 'min:1900', 'max:'.(date('Y') + 1)],
+            'stok' => ['required', 'integer', 'min:0', 'max:99999'],
+        ];
+    }
+    public function messages(): array
+    {
+        return [
+            'required' => ':attribute wajib diisi.',
+            'kode.unique' => 'Kode buku sudah digunakan.',
+            'kode.regex' => 'Kode hanya huruf, angka, dan tanda hubung.',
+            'integer' => ':attribute harus angka bulat.',
+            'min' => ':attribute minimal :min.',
+            'max' => ':attribute maksimal :max.',
+            'kategori.in' => 'Pilih kategori yang tersedia.',
+        ];
+    }
+}
+Penjelasan Detail Praktik SimpanBukuRequest
+authorize(): bool: Mengembalikan true khusus untuk kebutuhan latihan lokal tanpa sistem login. Nilai ini tidak menandakan aplikasi aman untuk multiuser atau publik.
+prepareForValidation(): void: Berjalan sebelum aturan validasi dievaluasi. Jika kode berupa string, nilainya dirapikan dengan trim() lalu diubah menjadi huruf kapital dengan strtoupper() menggunakan $this->merge(...). Hasilnya, input bk003 dinormalisasi menjadi BK003 sebelum diperiksa keunikan maupun pola regex-nya.
+rules() dan Rule::unique(...)->ignore($this->route('buku')): Memastikan semua kolom wajib ada, bertipe sesuai, berada dalam rentang/daftar yang diizinkan (Buku::KATEGORI, tahun 1900 hingga tahun berjalan + 1, stok 0–99999), dan kode tidak bentrok dengan baris lain. Saat fitur edit dipakai nantinya, ->ignore($this->route('buku')) mengabaikan objek buku yang sedang diedit berdasarkan parameter route, bukan ID bebas dari input pengguna.
+messages(): Menyediakan pesan kesalahan bahasa Indonesia yang jelas dan terarah per aturan/kolom.
+3. Validated Data, Flash Message, Route, dan Controller
+Penjelasan Konsep
+Validated Data: Method $request->validated() hanya mengambil data yang telah lolos seluruh aturan validasi di Form Request, sehingga data yang tidak lolos atau tidak diizinkan tidak ikut diteruskan.
+Flash Message & Redirect Setelah POST: Flash message adalah pesan session yang disimpan untuk satu siklus request berikutnya. Setelah data tersimpan, controller mengarahkan pengguna (redirect) ke halaman daftar dengan pesan sukses; pola redirect setelah POST membantu mencegah pengiriman ulang data yang sama jika pengguna melakukan refresh biasa di browser.
+Praktik Langsung: Mendaftarkan Route dan Mengisi BukuController
+Berkas: routes/web.php
+Buat atau ganti seluruh isi berkas berikut. Berkas sebelumnya yang tidak disebutkan tetap digunakan.
+
+<?php
+use App\Http\Controllers\BukuController;
+use App\Http\Controllers\DashboardController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', DashboardController::class)->name('dashboard');
+Route::resource('buku', BukuController::class)
+    ->parameters(['buku' => 'buku'])->only(['index', 'create', 'store']);
+Berkas: app/Http/Controllers/BukuController.php
+Buat atau ganti seluruh isi berkas berikut. Berkas sebelumnya yang tidak disebutkan tetap digunakan.
+
+<?php
+namespace App\Http\Controllers;
+use App\Models\Buku;
+use App\Http\Requests\SimpanBukuRequest;
+
+class BukuController extends Controller
+{
+    public function index()
+    {
+        $buku = Buku::orderBy('judul')->orderBy('id')->paginate(5);
+        return view('buku.index', compact('buku'));
+    }
+    public function create()
+    {
+        return view('buku.create', ['buku' => new Buku()]);
+    }
+    public function store(SimpanBukuRequest $request)
+    {
+        Buku::create($request->validated());
+        return redirect()->route('buku.index')->with('success', 'Buku berhasil ditambahkan.');
+    }
+}
+Penjelasan Detail Praktik Route dan Controller
+Pendaftaran Route::resource('buku', ...)->only(['index', 'create', 'store']): Mengaktifkan rute buku.index, buku.create, dan buku.store secara rapi. Karena rute create kini terdaftar, tautan menu Tambah Buku yang sebelumnya disembunyikan pada layout tahap 4 akan tampil otomatis.
+Method create(): Mengirimkan instans kosong new Buku() ke view buku.create agar _form.blade.php dapat membaca properti $buku->... tanpa menimbulkan error properti tidak terdefinisi.
+Method store(SimpanBukuRequest $request): Laravel secara otomatis menjalankan validasi pada SimpanBukuRequest sebelum masuk ke isi store(). Jika validasi gagal, Laravel otomatis kembali ke form membawa error dan input lama (old()). Jika validasi berhasil, Buku::create($request->validated()) menyimpan record baru ke tabel buku (didukung properti $fillable pada model Buku), lalu mengarahkan ke buku.index dengan flash message 'success'.
+4. Praktik Pengisian, Pengujian, Latihan, dan Checkpoint
+Langkah Praktik Pengisian dan Pengujian
+Buka menu Tambah Buku dan isi kode BK003, judul Belajar Laravel, penulis Tim Kelas, kategori Pemrograman, tahun 2025, stok 4.
+Simpan; browser diarahkan ke Data Buku dan pesan sukses muncul. Dashboard kini memiliki 3 jenis buku dan 9 eksemplar jika data awal tidak diubah.
+Coba kode bk003; normalisasi membuatnya BK003 sehingga duplikasi ditolak.
+Uji stok -1/1.5/abc, tahun 1800, dan judul kosong. Pesan kesalahan tampil di layout dan input lama tetap ada.
+Bacaan Resmi
+HTTP Requests, Validation, CSRF Protection, Session
